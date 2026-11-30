@@ -652,7 +652,7 @@ let sending = false;
 async function send() {
   const cmd = /^\/([a-zà-ú]+)\s*$/i.exec(input.value);
   if (cmd) {
-    const c = COMMANDS.find((x) => x.name === cmd[1].toLowerCase());
+    const c = COMMANDS.find((x) => x.name === cmd[1].toLowerCase() && (!x.admin || state.admin));
     if (!c) return toast(`comando desconhecido: /${cmd[1]} (digite / para ver a lista)`);
     if (c.run) {
       input.value = '';
@@ -879,12 +879,22 @@ function openProfile() {
   fillAvatar($('profile-avatar'), state.me);
   $('profile-name').value = state.me.name;
   $('profile-error').hidden = true;
+  clearRecoveryCode();
   modal.hidden = false;
   $('profile-name').focus();
 }
-$('profile-close').addEventListener('click', () => (modal.hidden = true));
+// o código de recuperação novo não pode ficar na tela de uma sessão esquecida aberta
+function clearRecoveryCode() {
+  $('rc-code').hidden = $('rc-msg').hidden = true;
+  $('rc-code').textContent = $('rc-pass').value = '';
+}
+function closeProfile() {
+  modal.hidden = true;
+  clearRecoveryCode();
+}
+$('profile-close').addEventListener('click', closeProfile);
 modal.addEventListener('mousedown', (e) => {
-  if (e.target === modal) modal.hidden = true;
+  if (e.target === modal) closeProfile();
 });
 $('avatar-btn').addEventListener('click', () => $('avatar-input').click());
 $('avatar-input').addEventListener('change', async (e) => {
@@ -906,7 +916,7 @@ $('profile-save').addEventListener('click', async () => {
   try {
     const r = await api('PATCH', '/api/profile', { name: $('profile-name').value });
     applyUserUpdate(r.user);
-    modal.hidden = true;
+    closeProfile();
     input.focus();
   } catch (e) {
     err.textContent = (e instanceof ApiError && ERRORS[e.code]) || 'não foi possível salvar';
@@ -929,7 +939,8 @@ document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   closeReactPicker();
   $('lightbox').hidden = true;
-  modal.hidden = true;
+  closeProfile();
+  if (!$('users-modal').hidden) $('users-close').click();
 });
 
 /* ---------- comandos (/), menções (@) e emoji (:nome) ---------- */
@@ -941,6 +952,7 @@ const COMMANDS = [
   { name: 'camuflagem', desc: 'esconde o chat quando o mouse sai dele (liga/desliga)', run: toggleCamo },
   { name: 'enquete', desc: 'cria uma enquete (ou abre a ativa)', run: openPollCreate },
   { name: 'perfil', desc: 'nome, foto e senha', run: openProfile },
+  { name: 'usuarios', desc: 'gera link de reset de senha (admin)', admin: true, run: openUsers },
   { name: 'notif', desc: 'notificações: todas · só menções · off', run: cycleNotif },
   { name: 'sair', desc: 'encerra a sessão', run: logout },
 ];
@@ -987,7 +999,7 @@ function updateSuggest() {
   // "/": lista de comandos
   m = /^\/([a-zà-ú]*)$/i.exec(before);
   if (m) {
-    const items = COMMANDS.filter((c) => c.name.startsWith(m[1].toLowerCase()));
+    const items = COMMANDS.filter((c) => c.name.startsWith(m[1].toLowerCase()) && (!c.admin || state.admin));
     if (items.length) {
       Object.assign(sugg, { type: 'cmd', start: 0, end: pos, items, index: 0 });
       emojiPop.hidden = mentionPop.hidden = true;
@@ -1520,19 +1532,31 @@ async function togglePin(m) {
 /* ---------- login e boot ---------- */
 
 let authMode = 'login';
+let resetToken = null; // do link de reset (#reset=...), só em memória
 function setAuthMode(mode) {
   authMode = mode;
   const reg = mode === 'register';
-  $('tab-login').classList.toggle('active', !reg);
+  const rec = mode === 'recover';
+  const rst = mode === 'reset';
+  $('tab-login').classList.toggle('active', mode === 'login');
   $('tab-register').classList.toggle('active', reg);
+  $('auth-modes').hidden = rst;
   $('invite-row').hidden = !reg;
   $('auth-invite').required = reg;
-  $('auth-submit').textContent = reg ? '↵ criar conta' : '↵ entrar';
-  $('auth-pass').autocomplete = reg ? 'new-password' : 'current-password';
+  $('recover-row').hidden = !rec;
+  $('auth-code').required = rec;
+  $('auth-user').hidden = $('auth-user-label').hidden = rst;
+  $('auth-user').required = !rst;
+  $('auth-pass-label').textContent = rec || rst ? 'nova senha ›' : 'senha ›';
+  $('auth-submit').textContent = { login: '↵ entrar', register: '↵ criar conta', recover: '↵ trocar senha', reset: '↵ definir senha' }[mode];
+  $('auth-pass').autocomplete = mode === 'login' ? 'current-password' : 'new-password';
+  document.querySelector('.auth-form .remember').hidden = rec || rst;
+  $('tab-forgot').hidden = mode !== 'login';
   $('login-error').hidden = true;
 }
 $('tab-login').addEventListener('click', () => setAuthMode('login'));
 $('tab-register').addEventListener('click', () => setAuthMode('register'));
+$('tab-forgot').addEventListener('click', () => setAuthMode('recover'));
 
 const AUTH_ERRORS = {
   invalid_credentials: 'usuário ou senha incorretos',
@@ -1541,7 +1565,30 @@ const AUTH_ERRORS = {
   invalid_password: 'senha inválida: de 8 a 128 caracteres e diferente do usuário',
   username_taken: 'esse usuário já existe',
   rate_limited: 'muitas tentativas: aguarde um pouco e tente de novo',
+  invalid_recovery: 'usuário ou código de recuperação incorretos (sem o código, peça um link de reset ao admin)',
+  invalid_token: 'link inválido, expirado ou já usado: peça outro ao admin',
 };
+
+// o código de recuperação só existe em claro nesta tela: depois dela, só o hash fica no servidor
+function showRecovery(code) {
+  $('auth-form').hidden = true;
+  $('auth-modes').hidden = true;
+  $('recovery-code').textContent = code;
+  $('recovery-view').hidden = false;
+}
+async function copyText(text, btn) {
+  const label = btn.textContent;
+  try {
+    await navigator.clipboard.writeText(text);
+    btn.textContent = '[copiado]';
+  } catch {
+    btn.textContent = '[selecione e copie]';
+  }
+  setTimeout(() => (btn.textContent = label), 2000);
+}
+$('recovery-copy').addEventListener('click', () => copyText($('recovery-code').textContent, $('recovery-copy')));
+$('recovery-done').addEventListener('click', () => location.reload());
+
 $('auth-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const err = $('login-error');
@@ -1549,9 +1596,21 @@ $('auth-form').addEventListener('submit', async (e) => {
   const btn = $('auth-submit');
   btn.disabled = true;
   try {
-    const body = { username: $('auth-user').value, password: $('auth-pass').value, remember: $('auth-remember').checked };
+    const password = $('auth-pass').value;
+    if (authMode === 'reset') {
+      await api('POST', '/auth/reset', { token: resetToken, password });
+      resetToken = null;
+      return location.reload();
+    }
+    if (authMode === 'recover') {
+      const r = await api('POST', '/auth/recover', { username: $('auth-user').value, code: $('auth-code').value, password });
+      $('auth-pass').value = $('auth-code').value = '';
+      return showRecovery(r.recoveryCode);
+    }
+    const body = { username: $('auth-user').value, password, remember: $('auth-remember').checked };
     if (authMode === 'register') body.invite = $('auth-invite').value;
-    await api('POST', authMode === 'register' ? '/auth/register' : '/auth/login', body);
+    const r = await api('POST', authMode === 'register' ? '/auth/register' : '/auth/login', body);
+    if (r.recoveryCode) return showRecovery(r.recoveryCode); // cadastro: mostra o código antes de entrar
     location.reload();
   } catch (ex) {
     err.textContent = `! ${(ex instanceof ApiError && AUTH_ERRORS[ex.code]) || 'não foi possível entrar'}`;
@@ -1582,7 +1641,83 @@ $('pw-save').addEventListener('click', async () => {
   }
 });
 
+$('rc-save').addEventListener('click', async () => {
+  const msg = $('rc-msg');
+  msg.hidden = true;
+  $('rc-code').hidden = true;
+  try {
+    const r = await api('POST', '/api/recovery-code', { current: $('rc-pass').value });
+    $('rc-pass').value = '';
+    $('rc-code').textContent = r.recoveryCode;
+    $('rc-code').hidden = false;
+    msg.className = 'ok';
+    msg.textContent = 'anote agora: o código anterior deixou de valer e este não aparece de novo';
+  } catch (ex) {
+    msg.className = 'error';
+    msg.textContent = `! ${ex.code === 'wrong_password' ? 'senha atual incorreta' : (AUTH_ERRORS[ex.code] ?? ERRORS[ex.code] ?? 'não foi possível gerar o código')}`;
+  }
+  msg.hidden = false;
+});
+
+/* ---------- usuários (admin): link de reset de senha ---------- */
+
+const usersModal = $('users-modal');
+function openUsers() {
+  $('reset-result').hidden = $('users-error').hidden = true;
+  const list = $('users-list');
+  list.replaceChildren();
+  for (const u of [...state.users.values()].filter((x) => x.id !== state.me.id).sort((a, b) => a.name.localeCompare(b.name))) {
+    const row = h('div', 'users-row');
+    const who = h('span');
+    who.append(u.name, h('span', 'dim small', `@${u.username}`));
+    const btn = h('button', 'link', '[gerar link de reset]');
+    btn.type = 'button';
+    btn.addEventListener('click', () => makeResetLink(u));
+    row.append(who, btn);
+    list.append(row);
+  }
+  usersModal.hidden = false;
+}
+async function makeResetLink(u) {
+  const err = $('users-error');
+  err.hidden = true;
+  $('reset-result').hidden = true;
+  try {
+    const r = await api('POST', `/api/users/${u.id}/reset-link`, {});
+    $('reset-for').textContent = `@${r.username} (vale ${r.minutes} min, uso único)`;
+    $('reset-url').value = r.url;
+    $('reset-result').hidden = false;
+    $('reset-url').select();
+  } catch (ex) {
+    err.textContent = `! ${ex.code === 'forbidden' ? 'não dá para gerar link para outro admin' : (ERRORS[ex.code] ?? 'não foi possível gerar o link')}`;
+    err.hidden = false;
+  }
+}
+$('reset-copy').addEventListener('click', () => copyText($('reset-url').value, $('reset-copy')));
+$('users-close').addEventListener('click', () => {
+  usersModal.hidden = true;
+  $('reset-url').value = '';
+});
+usersModal.addEventListener('mousedown', (e) => {
+  if (e.target === usersModal) $('users-close').click();
+});
+
+// colar o link de reset na aba onde o chat já está aberto só muda o fragmento: recarrega para o boot tratar
+addEventListener('hashchange', () => {
+  if (/^#reset=/.test(location.hash)) location.reload();
+});
+
 async function boot() {
+  // link de reset do admin: o token vem no fragmento (nunca vai ao servidor na navegação) e é tirado da barra
+  const rm = /^#reset=([A-Za-z0-9_-]{43})$/.exec(location.hash);
+  if (rm) {
+    resetToken = rm[1];
+    history.replaceState(null, '', location.pathname + location.search);
+    showLogin();
+    setAuthMode('reset');
+    $('auth-pass').focus();
+    return;
+  }
   let me;
   try {
     me = await api('GET', '/api/me');

@@ -2,6 +2,7 @@ import sharp from 'sharp';
 import WebSocket from 'ws';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { allow, sweep } from '../server/limits.ts';
 
 // Testes de integração (API + WebSocket). Rode com `npm test`, que sobe um servidor descartável.
 const BASE = process.env.BASE ?? 'http://localhost:3111';
@@ -316,6 +317,88 @@ ok(!(await pinsOf(bob)).some((p) => p.id === pm[5]), 'apagar a mensagem desafixa
 ok(wsPin.events.some((e) => e.t === 'pins' && !e.pins.some((p) => p.id === pm[5])), 'ws avisa que a fixada saiu');
 ok((await PIN(bob, pm[5])).status === 404, 'fixar mensagem apagada => 404');
 wsPin.close();
+
+// limite de janela longa não pode ser zerado pela limpeza periódica (que antes apagava após 2 min parado)
+{
+  const W = 15 * 60_000;
+  for (let i = 0; i < 5; i++) allow('t:limite-longo', 5, W);
+  sweep(Date.now() + 5 * 60_000);
+  ok(allow('t:limite-longo', 5, W) === false, 'limpeza não zera contador de janela longa antes de a janela acabar');
+  sweep(Date.now() + 16 * 60_000);
+  ok(allow('t:limite-longo', 5, W) === true, 'contador some depois que a janela acaba');
+}
+
+// recuperação de senha: código de recuperação e link de reset do admin
+const RC_RE = /^([A-Z2-9_]{4}-){3}[A-Z2-9_]{4}$/;
+const rita = await register('rita');
+ok(rita.status === 200 && RC_RE.test(rita.json.recoveryCode ?? ''), 'cadastro devolve o código de recuperação');
+const ritaCookie = cookieOf(rita);
+const REC = (body, ip = '10.7.0.1') => req('POST', '/auth/recover', { body, ip });
+const rc0 = rita.json.recoveryCode;
+let r = await REC({ username: 'rita', code: 'AAAA-AAAA-AAAA-AAAA', password: 'outra-senha-9' });
+ok(r.status === 401 && r.json.error === 'invalid_recovery', 'código errado => 401 invalid_recovery');
+r = await REC({ username: 'fantasma', code: rc0, password: 'outra-senha-9' }, '10.7.0.2');
+ok(r.status === 401 && r.json.error === 'invalid_recovery', 'usuário inexistente => mesma resposta');
+r = await req('POST', '/auth/recover', { body: { username: 'rita', code: rc0, password: 'outra-senha-9' }, origin: 'https://evil.example', ip: '10.7.0.3' });
+ok(r.status === 403, 'recuperar com Origin errado => 403');
+r = await REC({ username: 'rita', code: rc0, password: 'curta' }, '10.7.0.4');
+ok(r.status === 400 && r.json.error === 'invalid_password', 'senha nova curta => 400 (e o código não é gasto)');
+r = await REC({ username: 'rita', code: rc0.toLowerCase().replaceAll('-', ' '), password: 'outra-senha-9' }, '10.7.0.5');
+const rc1 = r.json?.recoveryCode;
+ok(r.status === 200 && RC_RE.test(rc1 ?? '') && rc1 !== rc0 && cookieOf(r), 'código certo (qualquer caixa/separador) troca a senha, loga e devolve código novo');
+ok((await req('GET', '/api/me', { cookie: ritaCookie })).status === 401, 'recuperar derruba as sessões antigas');
+ok((await req('POST', '/auth/login', { body: { username: 'rita', password: 'senha-forte-1' }, ip: '10.7.0.6' })).status === 401, 'senha antiga deixou de valer');
+ok((await req('POST', '/auth/login', { body: { username: 'rita', password: 'outra-senha-9' }, ip: '10.7.0.6' })).status === 200, 'senha nova vale');
+ok((await REC({ username: 'rita', code: rc0, password: 'terceira-senha-9' }, '10.7.0.7')).status === 401, 'código usado não funciona de novo');
+// força bruta: o limite é por usuário, mesmo variando o IP
+let rcBlocked = 0;
+for (let i = 0; i < 8; i++) if ((await REC({ username: 'rita', code: 'BBBB-BBBB-BBBB-BBBB', password: 'terceira-senha-9' }, `10.7.1.${i}`)).status === 429) rcBlocked++;
+ok(rcBlocked > 0, `força bruta do código bloqueada por usuário (${rcBlocked} bloqueadas)`);
+ok((await REC({ username: 'rita', code: rc1, password: 'terceira-senha-9' }, '10.7.2.1')).status === 429, 'durante o bloqueio nem o código certo passa');
+
+// novo código pelo perfil: exige sessão, Origin e a senha atual
+const ritaNow = cookieOf(await req('POST', '/auth/login', { body: { username: 'rita', password: 'outra-senha-9' }, ip: '10.7.0.8' }));
+ok((await req('POST', '/api/recovery-code', { body: { current: 'outra-senha-9' } })).status === 401, 'novo código sem sessão => 401');
+ok((await req('POST', '/api/recovery-code', { cookie: ritaNow, body: { current: 'outra-senha-9' }, origin: 'https://evil.example' })).status === 403, 'novo código com Origin errado => 403');
+ok((await req('POST', '/api/recovery-code', { cookie: ritaNow, body: { current: 'errada-errada' } })).status === 403, 'novo código com senha errada => 403');
+const rcNew = await req('POST', '/api/recovery-code', { cookie: ritaNow, body: { current: 'outra-senha-9' } });
+ok(rcNew.status === 200 && RC_RE.test(rcNew.json.recoveryCode) && rcNew.json.recoveryCode !== rc1, 'novo código com a senha certa');
+
+// link de reset do admin
+const tulio = await register('tulio');
+const tulioId = (await req('GET', '/api/users', { cookie: alice })).json.users?.find?.((u) => u.username === 'tulio')?.id;
+const aliceId = (await req('GET', '/api/me', { cookie: alice })).json.user.id;
+const RL = (cookie, id, extra = {}) => req('POST', `/api/users/${id}/reset-link`, { cookie, body: {}, ...extra });
+ok(tulioId && (await RL(undefined, tulioId)).status === 401, 'link de reset sem sessão => 401');
+ok((await RL(cookieOf(tulio), tulioId)).status === 403 && (await RL(ritaNow, tulioId)).status === 403, 'usuário comum não gera link => 403');
+ok((await RL(alice, tulioId, { origin: 'https://evil.example' })).status === 403, 'link de reset com Origin errado => 403');
+ok((await RL(alice, aliceId)).status === 403, 'admin não gera link para admin => 403');
+ok((await RL(alice, 'abc')).status === 404 && (await RL(alice, 999999)).status === 404, 'id inválido ou inexistente => 404');
+const link = await RL(alice, tulioId);
+const tok = /#reset=([A-Za-z0-9_-]{43})$/.exec(link.json?.url ?? '')?.[1];
+ok(link.status === 200 && tok && link.json.minutes === 15, 'admin gera link de reset (43 chars, 15 min)');
+const RS = (body, ip = '10.7.3.1') => req('POST', '/auth/reset', { body, ip });
+ok((await RS({ token: 'x'.repeat(43), password: 'senha-do-link-1' })).json.error === 'invalid_token', 'token inventado => invalid_token');
+ok((await RS({ token: 'curto', password: 'senha-do-link-1' })).status === 400, 'token malformado => 400');
+r = await RS({ token: tok, password: 'curta' });
+ok(r.status === 400 && r.json.error === 'invalid_password', 'senha curta no reset => 400 sem gastar o token');
+ok((await req('POST', '/auth/reset', { body: { token: tok, password: 'senha-do-link-1' }, origin: null, ip: '10.7.3.2' })).status === 403, 'reset sem Origin => 403');
+r = await RS({ token: tok, password: 'senha-do-link-1' });
+ok(r.status === 200 && cookieOf(r), 'link de reset troca a senha e loga');
+ok((await req('GET', '/api/me', { cookie: cookieOf(tulio) })).status === 401, 'reset derruba as sessões antigas');
+ok((await req('POST', '/auth/login', { body: { username: 'tulio', password: 'senha-do-link-1' }, ip: '10.7.3.3' })).status === 200, 'login com a senha do link');
+ok((await RS({ token: tok, password: 'outra-vez-123' })).json?.error === 'invalid_token', 'link é de uso único');
+// expirado e substituído
+const link2 = await RL(alice, tulioId);
+const tok2 = /#reset=(.+)$/.exec(link2.json.url)[1];
+const link3 = await RL(alice, tulioId);
+ok((await RS({ token: tok2, password: 'senha-do-link-2' })).json?.error === 'invalid_token', 'gerar outro link invalida o anterior');
+if (process.env.DATA_DIR) {
+  const sdb2 = new DatabaseSync(`${process.env.DATA_DIR}/chat.db`);
+  sdb2.prepare('UPDATE reset_tokens SET expires_at = ?').run(Date.now() - 1000);
+  sdb2.close();
+  ok((await RS({ token: /#reset=(.+)$/.exec(link3.json.url)[1], password: 'senha-do-link-3' })).json?.error === 'invalid_token', 'link expirado => invalid_token');
+}
 
 // logout invalida sessão
 const lo = await req('POST', '/api/logout', { cookie: bob });

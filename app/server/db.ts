@@ -100,6 +100,18 @@ if (!db.prepare("SELECT 1 FROM pragma_table_info('polls') WHERE name = 'closed_a
   db.exec('ALTER TABLE polls ADD COLUMN closed_at INTEGER');
 }
 
+// Migração (idempotente): código de recuperação (só o hash) e links de reset gerados por admin.
+if (!db.prepare("SELECT 1 FROM pragma_table_info('users') WHERE name = 'recovery_hash'").get()) {
+  db.exec('ALTER TABLE users ADD COLUMN recovery_hash TEXT');
+}
+db.exec(`
+  CREATE TABLE IF NOT EXISTS reset_tokens (
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+    expires_at INTEGER NOT NULL
+  );
+`);
+
 export function tx<T>(fn: () => T): T {
   db.exec('BEGIN IMMEDIATE');
   try {

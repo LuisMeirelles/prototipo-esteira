@@ -4,7 +4,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { config } from './config.ts';
 import { broadcast, dropSession, onlineUsers } from './hub.ts';
 import { ImageError, processImage } from './images.ts';
-import { PASSWORD_MAX, PASSWORD_MIN } from './auth.ts';
+import { issueRecoveryCode, PASSWORD_MAX, PASSWORD_MIN } from './auth.ts';
 import { allow } from './limits.ts';
 import { hashPassword, verifyPassword } from './password.ts';
 import {
@@ -23,6 +23,7 @@ import {
   votePoll,
   deleteMessage,
   deleteSession,
+  createResetToken,
   deleteUserSessions,
   findUserForLogin,
   setPasswordHash,
@@ -369,6 +370,36 @@ export function registerApi(app: FastifyInstance) {
     setPasswordHash(u.id, await hashPassword(b.next));
     deleteUserSessions(u.id, req.sessionToken ?? undefined); // derruba os outros dispositivos
     return { ok: true };
+  });
+
+  // Novo código de recuperação (o anterior deixa de valer). Exige a senha: uma sessão esquecida aberta não basta.
+  app.post('/api/recovery-code', async (req, reply) => {
+    const u = me(req, reply);
+    if (!u) return;
+    if (!allow(`rc:${u.id}`, 5, 15 * 60_000)) return limited(reply);
+    const b = (req.body ?? {}) as { current?: unknown };
+    if (typeof b.current !== 'string') return bad(reply, 'wrong_password', 403);
+    const row = findUserForLogin(u.username)!;
+    if (!(await verifyPassword(b.current.slice(0, PASSWORD_MAX), row.password_hash))) {
+      return bad(reply, 'wrong_password', 403);
+    }
+    return { recoveryCode: issueRecoveryCode(u.id) };
+  });
+
+  // Admin gera um link de reset (uso único, curto) para quem perdeu a senha e o código. Não vale para outro
+  // admin: senão um admin compromete o outro; admin que esquece a senha usa o código ou a CLI do servidor.
+  app.post('/api/users/:id/reset-link', async (req, reply) => {
+    const u = me(req, reply);
+    if (!u) return;
+    if (!isAdmin(u)) return bad(reply, 'forbidden', 403);
+    if (!allow(`resetlink:${u.id}`, 20, 10 * 60_000)) return limited(reply);
+    const { id } = req.params as { id: string };
+    if (!ID_RE.test(id)) return bad(reply, 'not_found', 404);
+    const target = getUser(Number(id));
+    if (!target) return bad(reply, 'not_found', 404);
+    if (isAdmin(target)) return bad(reply, 'forbidden', 403);
+    const token = createResetToken(target.id);
+    return { url: `${config.origin}/#reset=${token}`, minutes: config.resetTokenTtlMs / 60_000, username: target.username };
   });
 
   /* ---------- mídia (autenticada) ---------- */

@@ -19,6 +19,10 @@ $CLI demote fulano              # remove admin
 
 Em desenvolvimento (`dev/`), troque `cli.mjs` por `server/cli.ts`.
 
+## Alternativa sem CLI
+
+Para quem esqueceu a senha: se a pessoa tem o código de recuperação, ela mesma usa "esqueci a senha" no login. Senão, o admin digita `/usuarios` no chat e gera um link de reset (uso único, 15 min) para ela; não funciona para outro admin, que usa a CLI.
+
 ## Cuidados
 
 - `reset-password` imprime a senha temporária no terminal: repasse só para quem pediu e peça que troque no perfil (Perfil → Trocar senha). Não grave essa senha em arquivo, commit nem mensagem pública.

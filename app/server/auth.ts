@@ -4,7 +4,19 @@ import { config } from './config.ts';
 import { allow } from './limits.ts';
 import { DUMMY_HASH, hashPassword, verifyPassword } from './password.ts';
 import { broadcast } from './hub.ts';
-import { createSession, createUser, findUserForLogin, publicUser, RESERVED_USERNAMES } from './store.ts';
+import {
+  consumeResetToken,
+  createSession,
+  createUser,
+  findUserForLogin,
+  findUserForRecovery,
+  hashRecovery,
+  peekResetToken,
+  publicUser,
+  replacePassword,
+  RESERVED_USERNAMES,
+  setRecoveryHash,
+} from './store.ts';
 
 export const SESSION_COOKIE = '__Host-sid';
 export const USERNAME_RE = /^[a-z0-9_.-]{3,24}$/;
@@ -33,6 +45,27 @@ function startSession(reply: FastifyReply, userId: number, remember: boolean) {
     sameSite: 'lax',
     ...(remember ? { maxAge: ttl / 1000 } : {}),
   });
+}
+
+// Alfabeto de 32 símbolos sem 0/O/1/I/L: 16 símbolos = 80 bits, e `& 31` não tem viés.
+const RECOVERY_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789_';
+const normalizeRecovery = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+/** Gera um código novo, grava só o hash e devolve o texto em claro (mostrado uma vez). */
+export function issueRecoveryCode(userId: number): string {
+  const bytes = randomBytes(16);
+  const raw = Array.from(bytes, (b) => RECOVERY_ALPHABET[b & 31]!).join('');
+  setRecoveryHash(userId, hashRecovery(raw));
+  return raw.replace(/(.{4})(?=.)/g, '$1-');
+}
+
+export function passwordOk(password: unknown, username: string): password is string {
+  return (
+    typeof password === 'string' &&
+    password.length >= PASSWORD_MIN &&
+    password.length <= PASSWORD_MAX &&
+    password.toLowerCase() !== username
+  );
 }
 
 function safeEqual(a: string, b: string) {
@@ -64,7 +97,7 @@ export function registerAuth(app: FastifyInstance) {
     if (!user) return bad(reply, 'username_taken', 409);
     startSession(reply, user.id, b.remember === true);
     broadcast({ t: 'user', user: publicUser(user) }); // quem está online passa a poder mencionar a nova pessoa
-    return { ok: true };
+    return { ok: true, recoveryCode: issueRecoveryCode(user.id) };
   });
 
   app.post('/auth/login', async (req, reply) => {
@@ -80,6 +113,44 @@ export function registerAuth(app: FastifyInstance) {
     const ok = await verifyPassword(password, user?.password_hash ?? DUMMY_HASH);
     if (!user || !ok) return bad(reply, 'invalid_credentials', 401);
     startSession(reply, user.id, b.remember === true);
+    return { ok: true };
+  });
+
+  // "Esqueci a senha" com o código de recuperação. Mesma resposta para usuário inexistente, sem código
+  // cadastrado e código errado; o limite por usuário (além do por IP) impede adivinhar o código de uma conta.
+  app.post('/auth/recover', async (req, reply) => {
+    if (!allow(`rec:${req.ip}`, 10, 15 * 60_000)) return bad(reply, 'rate_limited', 429);
+    const b = (req.body ?? {}) as { username?: unknown; code?: unknown; password?: unknown };
+    const username = typeof b.username === 'string' ? b.username.trim().toLowerCase().slice(0, 64) : '';
+    const code = typeof b.code === 'string' ? normalizeRecovery(b.code.slice(0, 64)) : '';
+    if (!username || !code) return bad(reply, 'invalid_recovery', 401);
+    if (!allow(`recu:${username}`, 5, 15 * 60_000)) return bad(reply, 'rate_limited', 429);
+    if (!passwordOk(b.password, username)) return bad(reply, 'invalid_password');
+
+    const user = findUserForRecovery(username);
+    const expected = Buffer.from(user?.recovery_hash ?? '0'.repeat(64));
+    const given = Buffer.from(hashRecovery(code));
+    const match = expected.length === given.length && timingSafeEqual(expected, given);
+    if (!user || !user.recovery_hash || !match) return bad(reply, 'invalid_recovery', 401);
+
+    replacePassword(user.id, await hashPassword(b.password));
+    startSession(reply, user.id, false);
+    return { ok: true, recoveryCode: issueRecoveryCode(user.id) }; // o código usado morre; este é o novo
+  });
+
+  // Link de reset gerado por um admin (/api/users/:id/reset-link). O token vai no fragmento da URL (#reset=...),
+  // que o navegador não envia ao servidor nem a logs; aqui ele chega no corpo.
+  app.post('/auth/reset', async (req, reply) => {
+    if (!allow(`reset:${req.ip}`, 10, 15 * 60_000)) return bad(reply, 'rate_limited', 429);
+    const b = (req.body ?? {}) as { token?: unknown; password?: unknown };
+    if (typeof b.token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(b.token)) return bad(reply, 'invalid_token');
+    const target = peekResetToken(b.token);
+    if (!target) return bad(reply, 'invalid_token');
+    // valida a senha antes de gastar o token, para um erro de digitação não invalidar o link
+    if (!passwordOk(b.password, target.username)) return bad(reply, 'invalid_password');
+    if (!consumeResetToken(b.token)) return bad(reply, 'invalid_token');
+    replacePassword(target.userId, await hashPassword(b.password));
+    startSession(reply, target.userId, false);
     return { ok: true };
   });
 }

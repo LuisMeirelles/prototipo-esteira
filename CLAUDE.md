@@ -66,7 +66,7 @@ Os 3 terminais decorativos têm a aba **Local** (`LocalPane` em `fake.js`), que 
 - Reiniciar produção derruba as conexões WebSocket (o cliente reconecta, recarrega o histórico e, se a versão do frontend mudou, mostra a faixa de nova versão; a página nunca recarrega sozinha). Páginas abertas antes de existir o `hello` precisam de Ctrl+F5 uma vez.
 - Mudou `app/web/bridge.mjs`? Quem já a baixou continua com a versão antiga (sem as rotas novas) até rodar o comando do painel de novo; avise. O comando do painel guarda o hash em cache até a página recarregar, então logo depois de um deploy que mude a ponte ele pode falhar na conferência (falha segura; recarregar resolve).
 - O `xterm.mjs` em `web/vendor/` tem patch (ver seção Painéis "Local"): não substitua pelo original sem refazê-lo, senão o terminal quebra sob a CSP.
-- Não há gerenciamento de usuários na UI: admin é por CLI (`/admin-users`). A primeira conta criada vira admin.
+- Admin de usuários é pela CLI (`/admin-users`); na UI só existe a recuperação de senha: código de recuperação (80 bits, mostrado uma vez no cadastro, só o hash no banco, regenerável no perfil e trocado a cada uso em `/auth/recover`) e, para quem perdeu o código, o comando `/usuarios` (só admin) que gera um link de reset de uso único e 15 min (`#reset=` no fragmento; não vale para outro admin). A primeira conta criada vira admin. Não há e-mail de propósito.
 
 ## Como trabalhar aqui
 

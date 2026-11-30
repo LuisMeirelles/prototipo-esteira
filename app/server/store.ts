@@ -96,6 +96,54 @@ export function setPasswordHash(userId: number, hash: string) {
   db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, userId);
 }
 
+/** Hash do código de recuperação (SHA-256 basta: o código tem 80 bits aleatórios, não é uma senha humana). */
+export const hashRecovery = (normalized: string) => createHash('sha256').update(normalized).digest('hex');
+
+export function setRecoveryHash(userId: number, hash: string) {
+  db.prepare('UPDATE users SET recovery_hash = ? WHERE id = ?').run(hash, userId);
+}
+
+export function findUserForRecovery(username: string) {
+  return db.prepare('SELECT id, username, recovery_hash FROM users WHERE username = ?').get(username) as unknown as
+    | { id: number; username: string; recovery_hash: string | null }
+    | undefined;
+}
+
+/** Um link por pessoa: gerar outro invalida o anterior. Devolve o token em claro (só existe aqui, nunca no banco). */
+export function createResetToken(userId: number): string {
+  const token = randomBytes(32).toString('base64url');
+  db.prepare('INSERT OR REPLACE INTO reset_tokens (token_hash, user_id, expires_at) VALUES (?,?,?)').run(
+    hashToken(token),
+    userId,
+    now() + config.resetTokenTtlMs,
+  );
+  db.prepare('DELETE FROM reset_tokens WHERE user_id = ? AND token_hash != ?').run(userId, hashToken(token));
+  return token;
+}
+
+export function peekResetToken(token: string): { userId: number; username: string } | undefined {
+  const r = db
+    .prepare(
+      `SELECT u.id AS userId, u.username FROM reset_tokens t JOIN users u ON u.id = t.user_id
+       WHERE t.token_hash = ? AND t.expires_at > ?`,
+    )
+    .get(hashToken(token), now()) as { userId: number; username: string } | undefined;
+  return r;
+}
+
+/** Uso único e atômico: só quem apagar a linha ganha o direito de trocar a senha. */
+export function consumeResetToken(token: string): boolean {
+  const r = db.prepare('DELETE FROM reset_tokens WHERE token_hash = ? AND expires_at > ?').run(hashToken(token), now());
+  return Number(r.changes) > 0;
+}
+
+/** Senha nova por recuperação/reset: troca o hash, derruba todas as sessões e invalida links pendentes. */
+export function replacePassword(userId: number, hash: string) {
+  setPasswordHash(userId, hash);
+  deleteUserSessions(userId);
+  db.prepare('DELETE FROM reset_tokens WHERE user_id = ?').run(userId);
+}
+
 export function setAdmin(userId: number, on: boolean) {
   db.prepare('UPDATE users SET is_admin = ? WHERE id = ?').run(on ? 1 : 0, userId);
 }
@@ -179,6 +227,7 @@ export function deleteSession(token: string) {
 
 export function purgeSessions() {
   db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now());
+  db.prepare('DELETE FROM reset_tokens WHERE expires_at <= ?').run(now());
 }
 
 /* ---------- mídia ---------- */

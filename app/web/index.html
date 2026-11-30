@@ -15,15 +15,20 @@
       <div class="tabs"><span class="tab dim">Terminal</span><span class="tab active"><span class="star">✳</span><span class="title">login</span><span class="x">×</span></span></div>
       <div class="login-body">
         <p class="dim">$ chat --acesso</p>
-        <div class="mode">
+        <div id="auth-modes" class="mode">
           <button id="tab-login" class="link active" type="button">[entrar]</button>
           <button id="tab-register" class="link" type="button">[criar conta]</button>
         </div>
         <form id="auth-form" class="auth-form">
-          <label for="auth-user">usuário ›</label>
+          <label id="auth-user-label" for="auth-user">usuário ›</label>
           <input id="auth-user" name="username" maxlength="24" autocomplete="username" autocapitalize="none" spellcheck="false" required>
-          <label for="auth-pass">senha ›</label>
+          <label id="auth-pass-label" for="auth-pass">senha ›</label>
           <input id="auth-pass" name="password" type="password" maxlength="128" autocomplete="current-password" required>
+          <div id="recover-row" hidden>
+            <label for="auth-code">código de recuperação ›</label>
+            <input id="auth-code" name="code" maxlength="40" autocomplete="off" autocapitalize="characters" spellcheck="false">
+            <p class="dim small">o código que apareceu quando você criou a conta. Sem ele, peça um link de reset ao admin.</p>
+          </div>
           <div id="invite-row" hidden>
             <label for="auth-invite">convite ›</label>
             <input id="auth-invite" name="invite" maxlength="128" autocomplete="off" spellcheck="false">
@@ -32,7 +37,17 @@
           <label class="remember"><input id="auth-remember" type="checkbox"> lembrar de mim</label>
           <button id="auth-submit" class="btn" type="submit">↵ entrar</button>
           <p id="login-error" class="error" hidden></p>
+          <button id="tab-forgot" class="link forgot" type="button">[esqueci a senha]</button>
         </form>
+        <div id="recovery-view" hidden>
+          <p class="ok">✓ pronto. Guarde seu código de recuperação:</p>
+          <pre id="recovery-code" class="recovery-code"></pre>
+          <p class="dim small">Ele é a única forma de trocar a senha sozinho se você esquecê-la, e só aparece agora. Anote em local seguro (gerenciador de senhas). Não compartilhe com ninguém. Cada uso gera um código novo.</p>
+          <div class="modal-actions">
+            <button id="recovery-copy" class="link" type="button">[copiar]</button>
+            <button id="recovery-done" class="btn" type="button">↵ guardei, continuar</button>
+          </div>
+        </div>
       </div>
     </div>
   </section>
@@ -112,9 +127,37 @@
           <button id="pw-save" class="link" type="button">[alterar senha]</button>
           <p id="pw-msg" class="error" hidden></p>
         </details>
+        <details class="pw-box">
+          <summary>código de recuperação</summary>
+          <p class="dim small">Gera um código novo (o anterior deixa de valer) para recuperar a senha sem depender do admin.</p>
+          <label for="rc-pass">senha atual ›</label>
+          <input id="rc-pass" type="password" maxlength="128" autocomplete="current-password">
+          <button id="rc-save" class="link" type="button">[gerar novo código]</button>
+          <p id="rc-msg" class="error" hidden></p>
+          <pre id="rc-code" class="recovery-code" hidden></pre>
+        </details>
         <div class="modal-actions">
           <button id="profile-close" class="link" type="button">[fechar]</button>
           <button id="profile-save" class="btn" type="button">↵ salvar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="users-modal" class="modal" hidden>
+    <div class="modal-card pane" role="dialog" aria-modal="true" aria-label="Usuários">
+      <div class="tabs"><span class="tab active"><span class="star">✳</span><span class="title">usuários</span></span></div>
+      <div class="modal-body">
+        <p class="dim small">Para quem esqueceu a senha e perdeu o código de recuperação: gere um link de uso único (vale 15 minutos) e envie só para a pessoa. Gerar outro link invalida o anterior.</p>
+        <div id="users-list" class="users-list"></div>
+        <div id="reset-result" hidden>
+          <label for="reset-url">link para <span id="reset-for"></span> ›</label>
+          <input id="reset-url" readonly>
+          <button id="reset-copy" class="link" type="button">[copiar link]</button>
+        </div>
+        <p id="users-error" class="error" hidden></p>
+        <div class="modal-actions">
+          <button id="users-close" class="link" type="button">[fechar]</button>
         </div>
       </div>
     </div>

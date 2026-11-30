@@ -288,3 +288,11 @@ a { color: var(--blue); }
 .tty-box { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 6px 10px 8px; }
 .tty-host { flex: 1; min-height: 0; overflow: hidden; }
 .tty-msg { color: var(--dim); padding: 8px 6px; }
+
+/* recuperação de senha */
+.recovery-code { background: var(--bg2); border: 1px solid var(--line); border-radius: 4px; color: var(--bright); font-size: 16px; letter-spacing: 1px; margin: 8px 0; padding: 10px; text-align: center; user-select: all; white-space: pre-wrap; word-break: break-all; }
+.auth-form .forgot { align-self: flex-start; margin-top: 12px; color: var(--dim); }
+.users-list { display: flex; flex-direction: column; gap: 2px; margin: 8px 0; max-height: 40vh; overflow-y: auto; }
+.users-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 3px 0; }
+.users-row .dim { margin-left: 6px; }
+#reset-result input { width: 100%; }
