@@ -12,7 +12,8 @@
     "start": "node --disable-warning=ExperimentalWarning dist/server.mjs",
     "check": "tsc --noEmit",
     "test": "node test/run.mjs",
-    "test:browser": "node test/browser.mjs"
+    "test:browser": "node test/browser.mjs",
+    "test:ui": "node test/ui.mjs"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",
