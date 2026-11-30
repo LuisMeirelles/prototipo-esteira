@@ -22,7 +22,10 @@ export const config = {
   webDir: env.WEB_DIR ?? './web',
   origin: required('PUBLIC_ORIGIN').replace(/\/+$/, ''),
   inviteCode,
-  sessionTtlMs: 7 * 24 * 3600 * 1000,
+  // sem "lembrar de mim": cookie de sessão (some ao fechar o navegador) e validade curta também no servidor
+  sessionTtlMs: 24 * 3600 * 1000,
+  // "pra sempre" na prática: 400 dias é o teto que os navegadores aceitam para um cookie
+  rememberTtlMs: 400 * 24 * 3600 * 1000,
   maxMessageLen: 4000,
   maxImageBytes: 6 * 1024 * 1024,
   maxImagesPerMessage: 4,

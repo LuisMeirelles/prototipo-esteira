@@ -136,13 +136,13 @@ export function listUsers(): PublicUser[] {
 
 const hashToken = (t: string) => createHash('sha256').update(t).digest('hex');
 
-export function createSession(userId: number): string {
+export function createSession(userId: number, ttlMs: number): string {
   const token = randomBytes(32).toString('base64url');
   db.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?,?,?,?)').run(
     hashToken(token),
     userId,
     now(),
-    now() + config.sessionTtlMs,
+    now() + ttlMs,
   );
   return token;
 }
@@ -154,6 +154,23 @@ export function sessionUser(token: string): UserRow | undefined {
        JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?`,
     )
     .get(hashToken(token), now()) as unknown as UserRow | undefined;
+}
+
+/**
+ * Sessão de "lembrar de mim" (criada com a validade longa; sessões antigas de 7 dias e as curtas não contam,
+ * senão seriam promovidas sem a pessoa ter marcado nada): empurra a validade de volta para o máximo, no
+ * máximo uma vez por dia, para só deslogar quem ficar 400 dias sem abrir o chat. Sessão curta nunca renova.
+ * Devolve true se renovou (aí o cookie também precisa ser reenviado).
+ */
+export function renewRememberedSession(token: string): boolean {
+  const t = now();
+  const r = db
+    .prepare(
+      `UPDATE sessions SET expires_at = ?
+       WHERE token_hash = ? AND expires_at > ? AND expires_at - created_at >= ? AND expires_at < ?`,
+    )
+    .run(t + config.rememberTtlMs, hashToken(token), t, config.rememberTtlMs, t + config.rememberTtlMs - 24 * 3600_000);
+  return Number(r.changes) > 0;
 }
 
 export function deleteSession(token: string) {

@@ -208,6 +208,8 @@ a { color: var(--blue); }
 .auth-form input, .modal-body input:not([type='file']) { background: transparent; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; color: var(--bright); padding: 4px 0; width: 100%; outline: 0; }
 .auth-form input:focus, .modal-body input:focus { border-bottom-color: var(--blue); }
 .auth-form .btn { margin-top: 16px; }
+.auth-form label.remember { display: flex; align-items: center; gap: 8px; margin-top: 14px; cursor: pointer; }
+.auth-form label.remember input { width: auto; flex: none; margin: 0; accent-color: var(--blue); }
 .modal { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); display: grid; place-items: center; z-index: 45; padding: 16px; }
 .modal-card { width: min(420px, 100%); background: var(--bg); }
 .profile-avatar { display: flex; align-items: center; gap: 16px; }

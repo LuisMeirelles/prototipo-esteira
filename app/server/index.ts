@@ -4,11 +4,11 @@ import cookie from '@fastify/cookie';
 import staticFiles from '@fastify/static';
 import websocket from '@fastify/websocket';
 import { registerApi } from './api.ts';
-import { registerAuth, SESSION_COOKIE } from './auth.ts';
+import { refreshSessionCookie, registerAuth, SESSION_COOKIE } from './auth.ts';
 import { config, origin } from './config.ts';
 import { addClient } from './hub.ts';
 import { allow } from './limits.ts';
-import { purgeOrphanMedia, purgeSessions, sessionUser } from './store.ts';
+import { purgeOrphanMedia, purgeSessions, renewRememberedSession, sessionUser } from './store.ts';
 
 const app = Fastify({
   logger: { level: config.isProd ? 'info' : 'debug' },
@@ -65,6 +65,8 @@ app.addHook('onRequest', async (req, reply) => {
     if (u) {
       req.user = u;
       req.sessionToken = token;
+      // o upgrade do WebSocket não é lugar de reenviar cookie; a página faz requisições HTTP o tempo todo
+      if (path !== '/ws' && renewRememberedSession(token)) refreshSessionCookie(reply, token);
     }
   }
 

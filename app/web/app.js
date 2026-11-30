@@ -1549,7 +1549,7 @@ $('auth-form').addEventListener('submit', async (e) => {
   const btn = $('auth-submit');
   btn.disabled = true;
   try {
-    const body = { username: $('auth-user').value, password: $('auth-pass').value };
+    const body = { username: $('auth-user').value, password: $('auth-pass').value, remember: $('auth-remember').checked };
     if (authMode === 'register') body.invite = $('auth-invite').value;
     await api('POST', authMode === 'register' ? '/auth/register' : '/auth/login', body);
     location.reload();

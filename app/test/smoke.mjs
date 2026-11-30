@@ -1,5 +1,7 @@
 import sharp from 'sharp';
 import WebSocket from 'ws';
+import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 
 // Testes de integração (API + WebSocket). Rode com `npm test`, que sobe um servidor descartável.
 const BASE = process.env.BASE ?? 'http://localhost:3111';
@@ -71,6 +73,36 @@ const bl2 = await req('POST', '/auth/login', { body: { username: 'naoexiste', pa
 ok(bl2.status === 401 && bl2.json.error === 'invalid_credentials', 'login usuário inexistente => mesma resposta');
 const gl = await req('POST', '/auth/login', { body: { username: 'Alice', password: 'senha-forte-1' } });
 ok(gl.status === 200 && cookieOf(gl), 'login correto');
+ok(!/max-age|expires/i.test(gl.headers.get('set-cookie')), 'sem "lembrar de mim": cookie de sessão (sem Max-Age)');
+const rm = await req('POST', '/auth/login', { body: { username: 'alice', password: 'senha-forte-1', remember: true }, ip: '10.9.9.9' });
+ok(/max-age=34560000/i.test(rm.headers.get('set-cookie')), 'com "lembrar de mim": cookie de longa duração (400 dias)');
+const rm2 = await req('POST', '/auth/login', { body: { username: 'alice', password: 'senha-forte-1', remember: 'true' }, ip: '10.9.9.9' });
+ok(!/max-age/i.test(rm2.headers.get('set-cookie')), 'remember que não é booleano true é ignorado');
+// renovação: mexe na validade direto no banco do servidor de teste (o mesmo DATA_DIR)
+if (process.env.DATA_DIR) {
+  const sdb = new DatabaseSync(`${process.env.DATA_DIR}/chat.db`);
+  const DAY = 24 * 3600_000;
+  // age(cookie, criada há X, vence em Y): reescreve as datas da sessão no banco
+  const age = (c, createdAgo, ttl) => sdb.prepare('UPDATE sessions SET created_at = ?, expires_at = ? WHERE token_hash = ?').run(Date.now() - createdAgo, Date.now() + ttl, createHash('sha256').update(c.split('=')[1]).digest('hex'));
+  const exp = (c) => sdb.prepare('SELECT expires_at FROM sessions WHERE token_hash = ?').get(createHash('sha256').update(c.split('=')[1]).digest('hex')).expires_at;
+  const remembered = cookieOf(rm);
+  const fresh = await req('GET', '/api/me', { cookie: remembered });
+  ok(!fresh.headers.getSetCookie().length, 'sessão lembrada recém-criada não é renovada de novo');
+  age(remembered, 390 * DAY, 10 * DAY);
+  const renewed = await req('GET', '/api/me', { cookie: remembered });
+  ok(/max-age=34560000/i.test(renewed.headers.get('set-cookie') ?? '') && exp(remembered) > Date.now() + 399 * 24 * 3600_000, 'sessão lembrada é renovada com o uso (banco e cookie)');
+  const short = cookieOf(gl);
+  age(short, 23 * 3600_000, 3600_000);
+  const notRenewed = await req('GET', '/api/me', { cookie: short });
+  ok(!notRenewed.headers.getSetCookie().length && exp(short) < Date.now() + 2 * 3600_000, 'sessão curta nunca é renovada');
+  // sessão antiga de 7 dias (de antes do "lembrar de mim") também não é promovida a 400 dias
+  const legacy = cookieOf(await req('POST', '/auth/login', { body: { username: 'alice', password: 'senha-forte-1' }, ip: '10.9.9.8' }));
+  age(legacy, 6 * DAY, 1 * DAY);
+  ok(!(await req('GET', '/api/me', { cookie: legacy })).headers.getSetCookie().length && exp(legacy) < Date.now() + 2 * DAY, 'sessão antiga de 7 dias não é promovida');
+  age(remembered, 401 * DAY, -1000);
+  ok((await req('GET', '/api/me', { cookie: remembered })).status === 401, 'sessão lembrada vencida => 401');
+  sdb.close();
+}
 ok((await req('POST', '/auth/login', { body: { username: 'alice', password: 'senha-forte-1' }, origin: null })).status === 403, 'login sem Origin => 403');
 const me0 = await req('GET', '/api/me', { cookie: alice });
 ok(me0.json.admin === true, 'primeira conta é admin');
