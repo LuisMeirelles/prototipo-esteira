@@ -42,7 +42,9 @@ O modelo de ameaça é um colega da mesma rede tentando invadir. Qualquer altera
 ## Sessão e senha
 - Senha: scrypt (`password.ts`), nunca logar nem retornar. Login leva o mesmo tempo para usuário existente e inexistente (`DUMMY_HASH`) e responde sempre `invalid_credentials`.
 - Sessão: token aleatório, só o hash fica no banco, cookie `__Host-sid` `HttpOnly` `Secure` `SameSite=Lax`. Trocar senha derruba as outras sessões. Nova sessão a cada login.
-- Limites de taxa (`limits.ts#allow`) em todo endpoint que escreve, por usuário, e por IP nos de `/auth`.
+- Duração da sessão (`config.ts`): sem "lembrar de mim", cookie de sessão (sem `Max-Age`) e 24 h no servidor; com ele, 400 dias (teto dos navegadores) nos dois lados, renovada no máximo 1×/dia pelo hook de `index.ts` (`renewRememberedSession`). "Lembrada" é a sessão criada com a validade longa; sessões curtas e as antigas de 7 dias nunca são promovidas. Só `remember === true` (booleano) vale.
+- Recuperação de senha, sem e-mail de propósito: **código de recuperação** (80 bits, só o hash em `users.recovery_hash`, em claro só na resposta que o mostra; trocado a cada uso) em `/auth/recover`, e **link de reset do admin** (`/api/users/:id/reset-link`, uso único, 15 min, token só como hash em `reset_tokens`, no fragmento `#reset=`; nunca para outro admin) em `/auth/reset`. Recuperar/resetar derruba todas as sessões. Mesma resposta (`invalid_recovery`) para usuário inexistente, sem código e código errado.
+- Limites de taxa (`limits.ts#allow`) em todo endpoint que escreve, por usuário, e por IP nos de `/auth`. Contra adivinhação de segredo (senha, código) use também um limite **por conta**, não só por IP. A janela vale para o contador inteiro: a limpeza periódica respeita a janela de cada chave (já houve bug em que ela apagava contadores de 15 min após 2 min parados).
 
 ## Containers
 - Produção: não-root, `read_only`, `cap_drop: ALL`, `no-new-privileges`, sem `ports` no serviço `app`. Só o Caddy publica porta. Não adicione volumes de escrita além de `/data`.
