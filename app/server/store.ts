@@ -144,6 +144,21 @@ export function replacePassword(userId: number, hash: string) {
   db.prepare('DELETE FROM reset_tokens WHERE user_id = ?').run(userId);
 }
 
+/**
+ * Recuperação por código, atômica: só troca se o hash do código ainda for o que foi conferido (compare-and-swap).
+ * Sem `await` aqui dentro, então duas requisições com o mesmo código nunca ganham as duas.
+ */
+export function recoverPassword(userId: number, oldRecoveryHash: string, passwordHash: string, newRecoveryHash: string): boolean {
+  return tx(() => {
+    const r = db
+      .prepare('UPDATE users SET recovery_hash = ? WHERE id = ? AND recovery_hash = ?')
+      .run(newRecoveryHash, userId, oldRecoveryHash);
+    if (Number(r.changes) !== 1) return false;
+    replacePassword(userId, passwordHash);
+    return true;
+  });
+}
+
 export function setAdmin(userId: number, on: boolean) {
   db.prepare('UPDATE users SET is_admin = ? WHERE id = ?').run(on ? 1 : 0, userId);
 }

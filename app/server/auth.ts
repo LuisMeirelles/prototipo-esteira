@@ -13,6 +13,7 @@ import {
   hashRecovery,
   peekResetToken,
   publicUser,
+  recoverPassword,
   replacePassword,
   RESERVED_USERNAMES,
   setRecoveryHash,
@@ -47,16 +48,23 @@ function startSession(reply: FastifyReply, userId: number, remember: boolean) {
   });
 }
 
-// Alfabeto de 32 símbolos sem 0/O/1/I/L: 16 símbolos = 80 bits, e `& 31` não tem viés.
-const RECOVERY_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789_';
+// Alfabeto de 32 símbolos, só letras e dígitos (sem 0/O/1/I): 16 símbolos = 80 bits, e `& 31` não tem viés.
+// Tem de sobreviver a normalizeRecovery, que descarta tudo que não é A-Z/0-9 (traços, espaços).
+const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const normalizeRecovery = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+/** Código novo só na memória: o texto para mostrar (uma vez) e o hash para gravar. */
+function newRecoveryCode() {
+  const bytes = randomBytes(16);
+  const raw = Array.from(bytes, (b) => RECOVERY_ALPHABET[b & 31]!).join('');
+  return { text: raw.replace(/(.{4})(?=.)/g, '$1-'), hash: hashRecovery(raw) };
+}
 
 /** Gera um código novo, grava só o hash e devolve o texto em claro (mostrado uma vez). */
 export function issueRecoveryCode(userId: number): string {
-  const bytes = randomBytes(16);
-  const raw = Array.from(bytes, (b) => RECOVERY_ALPHABET[b & 31]!).join('');
-  setRecoveryHash(userId, hashRecovery(raw));
-  return raw.replace(/(.{4})(?=.)/g, '$1-');
+  const c = newRecoveryCode();
+  setRecoveryHash(userId, c.hash);
+  return c.text;
 }
 
 export function passwordOk(password: unknown, username: string): password is string {
@@ -133,9 +141,16 @@ export function registerAuth(app: FastifyInstance) {
     const match = expected.length === given.length && timingSafeEqual(expected, given);
     if (!user || !user.recovery_hash || !match) return bad(reply, 'invalid_recovery', 401);
 
-    replacePassword(user.id, await hashPassword(b.password));
+    // Conferir e queimar o código precisa ser uma operação só: entre a conferência acima e o fim do scrypt,
+    // outra requisição com o mesmo código poderia passar. O hash da senha sai antes, e a troca é um
+    // compare-and-swap síncrono no hash do código; quem perder a corrida leva o mesmo 401 de código errado.
+    const fresh = newRecoveryCode();
+    const passwordHash = await hashPassword(b.password);
+    if (!recoverPassword(user.id, user.recovery_hash, passwordHash, fresh.hash)) {
+      return bad(reply, 'invalid_recovery', 401);
+    }
     startSession(reply, user.id, false);
-    return { ok: true, recoveryCode: issueRecoveryCode(user.id) }; // o código usado morre; este é o novo
+    return { ok: true, recoveryCode: fresh.text }; // o código usado morre; este é o novo, o que está no banco
   });
 
   // Link de reset gerado por um admin (/api/users/:id/reset-link). O token vai no fragmento da URL (#reset=...),

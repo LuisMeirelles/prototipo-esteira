@@ -329,7 +329,7 @@ wsPin.close();
 }
 
 // recuperação de senha: código de recuperação e link de reset do admin
-const RC_RE = /^([A-Z2-9_]{4}-){3}[A-Z2-9_]{4}$/;
+const RC_RE = /^([A-HJ-NP-Z2-9]{4}-){3}[A-HJ-NP-Z2-9]{4}$/;
 const rita = await register('rita');
 ok(rita.status === 200 && RC_RE.test(rita.json.recoveryCode ?? ''), 'cadastro devolve o código de recuperação');
 const ritaCookie = cookieOf(rita);
@@ -350,6 +350,30 @@ ok((await req('GET', '/api/me', { cookie: ritaCookie })).status === 401, 'recupe
 ok((await req('POST', '/auth/login', { body: { username: 'rita', password: 'senha-forte-1' }, ip: '10.7.0.6' })).status === 401, 'senha antiga deixou de valer');
 ok((await req('POST', '/auth/login', { body: { username: 'rita', password: 'outra-senha-9' }, ip: '10.7.0.6' })).status === 200, 'senha nova vale');
 ok((await REC({ username: 'rita', code: rc0, password: 'terceira-senha-9' }, '10.7.0.7')).status === 401, 'código usado não funciona de novo');
+// todo código gerado precisa sobreviver à normalização (um '_' no alfabeto inutilizava ~40% dos códigos)
+for (let i = 0; i < 12; i++) {
+  const u = `cod${i}x`;
+  const c = (await register(u)).json.recoveryCode;
+  const back = await REC({ username: u, code: c.toLowerCase(), password: `senha-cod-${i}-xyz` }, `10.7.8.${i}`);
+  if (back.status !== 200) { ok(false, `código gerado para ${u} (${c}) não funciona na recuperação`); break; }
+  if (i === 11) ok(true, 'doze códigos gerados, todos usáveis na recuperação');
+}
+
+// corrida: várias requisições simultâneas com o mesmo código certo; só uma pode vencer, e o código que ela
+// recebe tem de ser o que ficou no banco (antes, duplo envio mostrava um código que já não valia)
+{
+  await register('paula');
+  const reg = await req('POST', '/api/recovery-code', { cookie: cookieOf(await req('POST', '/auth/login', { body: { username: 'paula', password: 'senha-forte-1' }, ip: '10.7.5.2' })), body: { current: 'senha-forte-1' } });
+  const code = reg.json.recoveryCode;
+  const rs = await Promise.all(Array.from({ length: 4 }, (_, i) => REC({ username: 'paula', code, password: `senha-corrida-${i}x` }, `10.7.6.${i}`)));
+  const winners = rs.filter((x) => x.status === 200);
+  ok(winners.length === 1 && rs.filter((x) => x.status === 401).length === 3, `corrida: 1 vencedora e 3 recusadas (${rs.map((x) => x.status).join(',')})`);
+  const winIdx = rs.findIndex((x) => x.status === 200);
+  ok((await req('POST', '/auth/login', { body: { username: 'paula', password: `senha-corrida-${winIdx}x` }, ip: '10.7.5.3' })).status === 200, 'corrida: vale a senha da vencedora');
+  const next = await REC({ username: 'paula', code: winners[0].json.recoveryCode, password: 'depois-da-corrida-1' }, '10.7.5.4');
+  ok(next.status === 200, 'corrida: o código devolvido à vencedora é o que está no banco');
+}
+
 // força bruta: o limite é por usuário, mesmo variando o IP
 let rcBlocked = 0;
 for (let i = 0; i < 8; i++) if ((await REC({ username: 'rita', code: 'BBBB-BBBB-BBBB-BBBB', password: 'terceira-senha-9' }, `10.7.1.${i}`)).status === 429) rcBlocked++;
