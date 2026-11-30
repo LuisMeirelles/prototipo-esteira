@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { startFakeGroq } from './fake-groq.mjs';
 
 const freePort = () =>
   new Promise((resolve) => {
@@ -13,6 +14,7 @@ const freePort = () =>
     });
   });
 
+const groq = await startFakeGroq();
 const port = await freePort();
 const dir = await mkdtemp(join(tmpdir(), 'chat-test-'));
 const env = {
@@ -22,6 +24,8 @@ const env = {
   PUBLIC_ORIGIN: 'https://10.0.0.5',
   INVITE_CODE: 'convite-secreto-123',
   NODE_ENV: 'test',
+  GROQ_API_KEY: 'chave-de-teste',
+  GROQ_BASE_URL: `${groq.url}/openai/v1`,
 };
 const server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/index.ts'], {
   env,
@@ -35,7 +39,7 @@ try {
     await new Promise((r) => setTimeout(r, 100));
   }
   code = await new Promise((resolve) => {
-    const t = spawn(process.execPath, ['test/smoke.mjs'], { env: { ...env, BASE: `http://127.0.0.1:${port}` }, stdio: 'inherit' });
+    const t = spawn(process.execPath, ['test/smoke.mjs'], { env: { ...env, BASE: `http://127.0.0.1:${port}`, GROQ_FAKE: groq.url }, stdio: 'inherit' });
     t.on('exit', (c) => resolve(c ?? 1));
   });
   if (code === 0) {
@@ -46,6 +50,7 @@ try {
   }
 } finally {
   server.kill();
+  groq.server.close();
   await rm(dir, { recursive: true, force: true });
 }
 process.exit(code);

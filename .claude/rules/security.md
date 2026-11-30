@@ -28,6 +28,13 @@ O modelo de ameaça é um colega da mesma rede tentando invadir. Qualquer altera
 - Imagens: magic bytes + re-encode WebP com `sharp` (remove EXIF e payload). Nunca confiar em `Content-Type`/extensão. Sem SVG. Limite de 6 MB e de pixels. Nome do arquivo gerado no servidor.
 - SQL sempre com `?`; nunca concatene valor de usuário em SQL (listas de `IN` usam placeholders gerados, ver `ph()` em `store.ts`).
 
+## Resumo via Groq (`POST /api/summary`, `server/summary.ts`)
+- Exige sessão, `Origin` e `X-Requested-With` como toda rota de escrita; o corpo é só `{from}` (regex `ID_RE`). O texto vem do banco, nunca do cliente; mensagens apagadas ficam de fora. Modelo, URL e chave são do servidor (env): o cliente não escolhe prompt, modelo nem destino.
+- As mensagens são de terceiros (rede hostil). A defesa é estrutural: chamada de chat simples **sem ferramentas** (`tools`/`functions` nunca no corpo), resultado só em `textContent`. Prompt de sistema (conteúdo é dado, registrar tentativa de instrução) e marcador BEGIN/END aleatório por chamada são só segunda camada; quebras de linha em mensagem e nome são neutralizadas para não forjar linha nem fechar o bloco. O pior caso aceito é um resumo enganoso (por isso o rótulo de IA).
+- A chave fica só no servidor (`.env`), vai só no `Authorization` do Groq (`redirect: 'error'`) e nunca é devolvida nem logada; erro do Groq vira `summary_failed` sem repassar o corpo (que pode ecoar a conversa). Não logue mensagens.
+- Custo e abuso: cota do Groq é compartilhada, então há limite por usuário (4/10 min), global (60/h, 300/dia) e uma chamada por vez por usuário; 200 mensagens e 40 mil caracteres no máximo. Não afrouxe sem motivo.
+- Privacidade: o conteúdo do chat sai da rede. O painel avisa antes de enviar; mantenha o aviso.
+
 ## Ponte local (`app/web/bridge.mjs`, roda na máquina do usuário)
 - Só existem `GET /health` e `POST /tty/start|input|resize|stop`. **Não adicione** rota que execute comando escolhido pelo navegador, leia arquivo ou liste pasta (já houve `/shell`, `/chat`, `/complete` e leitura de conversas; foram removidas de propósito). O programa executado é fixo (`claude`), sem shell.
 - Toda requisição exige `Origin` exato, `Host` de loopback e token (`timingSafeEqual`); entradas numéricas e tamanhos são validados; no máximo 3 terminais.

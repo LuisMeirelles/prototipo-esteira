@@ -941,6 +941,7 @@ document.addEventListener('keydown', (e) => {
   $('lightbox').hidden = true;
   closeProfile();
   if (!$('users-modal').hidden) $('users-close').click();
+  if (!$('sum-modal').hidden) $('sum-close').click();
 });
 
 /* ---------- comandos (/), menções (@) e emoji (:nome) ---------- */
@@ -951,6 +952,7 @@ const COMMANDS = [
   { name: 'img', desc: 'anexa uma imagem (ou cole / arraste)', run: () => $('file-input').click() },
   { name: 'camuflagem', desc: 'esconde o chat quando o mouse sai dele (liga/desliga)', run: toggleCamo },
   { name: 'enquete', desc: 'cria uma enquete (ou abre a ativa)', run: openPollCreate },
+  { name: 'resumir', desc: 'resume as mensagens novas (usa IA externa)', run: openSummary },
   { name: 'perfil', desc: 'nome, foto e senha', run: openProfile },
   { name: 'usuarios', desc: 'gera link de reset de senha (admin)', admin: true, run: openUsers },
   { name: 'notif', desc: 'notificações: todas · só menções · off', run: cycleNotif },
@@ -1657,6 +1659,77 @@ $('rc-save').addEventListener('click', async () => {
     msg.textContent = `! ${ex.code === 'wrong_password' ? 'senha atual incorreta' : (AUTH_ERRORS[ex.code] ?? ERRORS[ex.code] ?? 'não foi possível gerar o código')}`;
   }
   msg.hidden = false;
+});
+
+/* ---------- /resumir: resumo das mensagens novas ---------- */
+// Quem resume é o servidor (modelo hospedado no Groq, chave só no servidor): aqui só se manda o id da primeira
+// mensagem não vista e se mostra o texto devolvido, sempre por textContent e rotulado como gerado por IA.
+const sumModal = $('sum-modal');
+const SUM_ERRORS = {
+  summary_off: 'o resumo não está ativado neste servidor',
+  summary_failed: 'não consegui gerar o resumo agora, tente de novo em instantes',
+  summary_timeout: 'o serviço de IA demorou demais para responder',
+  no_messages: 'não há texto para resumir desde a linha "novas mensagens"',
+  rate_limited: 'limite de resumos atingido, tente de novo daqui a pouco',
+};
+let sumFrom = null;
+let sumRun = 0; // descarta a resposta de um pedido que a pessoa já fechou
+
+function sumShowError(msg) {
+  const err = $('sum-error');
+  err.textContent = msg ? `! ${msg}` : '';
+  err.hidden = !msg;
+}
+
+function openSummary() {
+  const i = state.firstUnseenId ? state.messages.findIndex((m) => m.id === state.firstUnseenId) : -1;
+  if (i < 0) return toast('não há mensagens novas para resumir (a linha "novas mensagens" some quando você fala)');
+  sumFrom = state.firstUnseenId;
+  const n = state.messages.slice(i).filter((m) => !m.deleted).length;
+  $('sum-info').textContent = `${n} mensagens desde "novas mensagens". O texto delas será enviado a um serviço de IA externo (Groq) para gerar o resumo.`;
+  $('sum-result').hidden = true;
+  sumShowError('');
+  $('sum-go').hidden = false;
+  $('sum-go').disabled = false;
+  sumModal.hidden = false;
+  $('sum-go').focus();
+}
+
+async function runSummary() {
+  const run = ++sumRun;
+  sumShowError('');
+  $('sum-go').disabled = true;
+  const info = $('sum-info');
+  const before = info.textContent;
+  info.textContent = 'resumindo…';
+  try {
+    const r = await api('POST', '/api/summary', { from: String(sumFrom) });
+    if (run !== sumRun) return;
+    const box = $('sum-result');
+    box.textContent = r.summary;
+    box.hidden = false;
+    const cut = r.total > r.count ? ` (só as ${r.count} mais recentes de ${r.total})` : '';
+    info.textContent = `resumo de ${r.count} mensagens${cut}, gerado por IA: pode errar e pode ser influenciado por quem as escreveu. Confira na conversa.`;
+    $('sum-go').hidden = true;
+  } catch (e) {
+    if (run !== sumRun) return;
+    info.textContent = before;
+    // erro que o painel não sabe traduzir: mostra o status e o código curto para dar pista (nunca texto do servidor)
+    const why = e instanceof ApiError ? `${e.status} ${String(e.code).slice(0, 40)}` : 'sem resposta do servidor';
+    sumShowError((e instanceof ApiError && SUM_ERRORS[e.code]) || `não foi possível resumir (${why})`);
+    $('sum-go').disabled = false;
+  }
+}
+
+$('sum-go').addEventListener('click', runSummary);
+$('sum-close').addEventListener('click', () => {
+  sumRun++;
+  sumModal.hidden = true;
+  $('sum-result').textContent = '';
+  sumFrom = null;
+});
+sumModal.addEventListener('mousedown', (e) => {
+  if (e.target === sumModal) $('sum-close').click();
 });
 
 /* ---------- usuários (admin): link de reset de senha ---------- */

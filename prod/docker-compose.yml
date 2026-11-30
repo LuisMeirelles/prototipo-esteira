@@ -9,6 +9,8 @@ services:
     environment:
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?defina no .env}
       INVITE_CODE: ${INVITE_CODE:?defina no .env}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
     volumes:
       - chat_data:/data
     read_only: true

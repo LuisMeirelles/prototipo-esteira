@@ -9,6 +9,7 @@ paths:
 # Testes
 
 - `npm test` (em `app/`) sobe o servidor em porta livre com banco temporário, roda `test/smoke.mjs`, depois `test/bridge.mjs` (a ponte local, com `test/fake-claude.mjs` num pty real; precisa de `python3`) e apaga tudo. Não precisa de Docker nem de `.env`. Termina com `TUDO OK` ou `N FALHAS` e o código de saída reflete isso.
+- `test/run.mjs` também sobe `test/fake-groq.mjs` (um "Groq" de mentira, com `GET /__last` para conferir a última requisição) e passa `GROQ_API_KEY`/`GROQ_BASE_URL` ao servidor; é assim que o `/resumir` é testado, sem rede nem chave de verdade. O caso `summary_off` (sem chave) e o timeout de 45 s não são cobertos.
 - O teste cobre API, WebSocket, autenticação, autorização, CSRF, upload e limites. **Não cobre a interface**: veja o frontend no navegador antes de dizer que funciona.
 - Todo comportamento novo ganha asserções em `test/smoke.mjs` (`ok(condição, 'descrição')`), e todo controle de segurança novo ganha o caso de ataque: sem sessão (401), outro usuário (403), `Origin` errado (403), entrada inválida (400), abuso (429).
 - Os limites de taxa são por IP; o teste varia o IP com o cabeçalho `x-forwarded-for` (o app tem `trustProxy`) para não esbarrar no limite de cadastro. Use o parâmetro `ip` de `req()` ao criar muitos usuários.

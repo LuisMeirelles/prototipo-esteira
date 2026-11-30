@@ -419,6 +419,19 @@ export function rawMessage(id: number) {
   return db.prepare(`SELECT ${MSG_COLS} FROM messages WHERE id = ?`).get(id) as MsgRow | undefined;
 }
 
+/** Mensagens não apagadas a partir de `fromId`, só as `limit` mais recentes (ordem cronológica), para o /resumir. */
+export function messagesSince(fromId: number, limit: number) {
+  const rows = db
+    .prepare(
+      `SELECT m.id, m.user_id, m.body, m.created_at,
+              (SELECT COUNT(*) FROM media WHERE message_id = m.id) AS images
+       FROM messages m WHERE m.id >= ? AND m.deleted_at IS NULL ORDER BY m.id DESC LIMIT ?`,
+    )
+    .all(fromId, limit) as unknown as { id: number; user_id: number; body: string; created_at: number; images: number }[];
+  const total = (db.prepare('SELECT COUNT(*) AS n FROM messages WHERE id >= ? AND deleted_at IS NULL').get(fromId) as unknown as { n: number }).n;
+  return { rows: rows.reverse(), total };
+}
+
 /** Retorna null se alguma imagem não pertence ao usuário ou já foi usada. */
 export function createMessage(userId: number, body: string, replyTo: number | null, imageIds: string[]): number | null {
   return tx(() => {

@@ -9,6 +9,8 @@ services:
       # porta própria para não colidir com a produção (80/443); o Origin exige a porta
       PUBLIC_ORIGIN: https://${HOST_IP:?defina no .env}:${DEV_HTTPS_PORT:-8443}
       INVITE_CODE: ${INVITE_CODE:?defina no .env}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
       WEB_DIR: /app/web
     volumes:
       - ../app/server:/app/server:ro

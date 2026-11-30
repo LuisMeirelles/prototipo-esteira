@@ -30,6 +30,11 @@ export const config = {
   maxMessageLen: 4000,
   maxImageBytes: 6 * 1024 * 1024,
   maxImagesPerMessage: 4,
+  // /resumir: sem chave o recurso fica desligado (503). A chave só existe aqui, no servidor.
+  // O modelo e a URL base são de quem opera (env); nada vindo do cliente escolhe destino ou modelo.
+  groqApiKey: env.GROQ_API_KEY ?? '',
+  groqModel: env.GROQ_MODEL ?? 'openai/gpt-oss-120b',
+  groqBaseUrl: (env.GROQ_BASE_URL ?? 'https://api.groq.com/openai/v1').replace(/\/+$/, ''),
 };
 
 export const origin = new URL(config.origin);

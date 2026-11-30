@@ -99,7 +99,7 @@
           </div>
         </div>
         <input id="file-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
-        <div class="hint">↵ envia · ⇧↵ nova linha · <b>:nome</b> emojis · <b>/img</b> imagem · <b>/enquete</b> · <b>/camuflagem</b> · <b>/perfil</b> · <b>/notif</b> · <b>/sair</b> · <b>@nome</b> menciona · duplo clique responde</div>
+        <div class="hint">↵ envia · ⇧↵ nova linha · <b>:nome</b> emojis · <b>/img</b> imagem · <b>/enquete</b> · <b>/resumir</b> · <b>/camuflagem</b> · <b>/perfil</b> · <b>/notif</b> · <b>/sair</b> · <b>@nome</b> menciona · duplo clique responde</div>
       </div>
     </section>
 
@@ -158,6 +158,21 @@
         <p id="users-error" class="error" hidden></p>
         <div class="modal-actions">
           <button id="users-close" class="link" type="button">[fechar]</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="sum-modal" class="modal" hidden>
+    <div class="modal-card pane" role="dialog" aria-modal="true" aria-label="Resumo da conversa">
+      <div class="tabs"><span class="tab active"><span class="star">✳</span><span class="title">resumir</span></span></div>
+      <div class="modal-body">
+        <p id="sum-info" class="dim small"></p>
+        <div id="sum-result" class="sum-result" hidden></div>
+        <p id="sum-error" class="error" hidden></p>
+        <div class="modal-actions">
+          <button id="sum-go" class="link" type="button" hidden>[resumir]</button>
+          <button id="sum-close" class="link" type="button">[fechar]</button>
         </div>
       </div>
     </div>

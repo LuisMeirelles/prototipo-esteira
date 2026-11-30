@@ -292,6 +292,7 @@ a { color: var(--blue); }
 /* recuperação de senha */
 .recovery-code { background: var(--bg2); border: 1px solid var(--line); border-radius: 4px; color: var(--bright); font-size: 16px; letter-spacing: 1px; margin: 8px 0; padding: 10px; text-align: center; user-select: all; white-space: pre-wrap; word-break: break-all; }
 .auth-form .forgot { align-self: flex-start; margin-top: 12px; color: var(--dim); }
+.sum-result { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 50vh; overflow-y: auto; margin: 8px 0; color: var(--bright); }
 .users-list { display: flex; flex-direction: column; gap: 2px; margin: 8px 0; max-height: 40vh; overflow-y: auto; }
 .users-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 3px 0; }
 .users-row .dim { margin-left: 6px; }

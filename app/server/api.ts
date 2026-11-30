@@ -7,6 +7,7 @@ import { ImageError, processImage } from './images.ts';
 import { issueRecoveryCode, PASSWORD_MAX, PASSWORD_MIN } from './auth.ts';
 import { allow } from './limits.ts';
 import { hashPassword, verifyPassword } from './password.ts';
+import { SummaryError, summarize, type SummaryLine } from './summary.ts';
 import {
   addMedia,
   createMessage,
@@ -34,6 +35,7 @@ import {
   listMessages,
   listUsers,
   mediaPath,
+  messagesSince,
   publicUser,
   rawMessage,
   renameUser,
@@ -111,6 +113,47 @@ export function registerApi(app: FastifyInstance) {
   app.get('/api/users', async (req, reply) => {
     if (!me(req, reply)) return;
     return { users: listUsers() };
+  });
+
+  /* ---------- resumo (/resumir) ---------- */
+
+  // Limites de custo e abuso: a cota do Groq é uma só para todos, então um usuário não pode esgotá-la sozinho.
+  const SUM_MAX_MSGS = 200;
+  const SUM_MAX_CHARS = 40_000;
+  const summing = new Set<number>(); // uma chamada por vez por usuário
+  const sumFmt = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  app.post('/api/summary', async (req, reply) => {
+    const u = me(req, reply);
+    if (!u) return;
+    const b = (req.body ?? {}) as { from?: unknown };
+    if (typeof b.from !== 'string' || !ID_RE.test(b.from)) return bad(reply, 'invalid_body');
+    if (!config.groqApiKey) return bad(reply, 'summary_off', 503);
+    if (summing.has(u.id)) return limited(reply);
+    if (!allow(`sum:${u.id}`, 4, 10 * 60_000) || !allow('sum:all:hour', 60, 60 * 60_000) || !allow('sum:all:day', 300, 24 * 3600_000)) {
+      return limited(reply);
+    }
+    const { rows, total } = messagesSince(Number(b.from), SUM_MAX_MSGS);
+    // do fim para o começo: se passar do teto de texto, resume só o trecho mais recente
+    const lines: SummaryLine[] = [];
+    let chars = 0;
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const r = rows[i]!;
+      const text = r.images ? `${r.body} [imagem]`.trim() : r.body;
+      if (!text) continue;
+      chars += text.length + 80;
+      if (chars > SUM_MAX_CHARS) break;
+      lines.unshift({ name: getUser(r.user_id)?.name ?? 'alguém', time: sumFmt.format(r.created_at), text });
+    }
+    if (!lines.length) return bad(reply, 'no_messages', 404);
+    summing.add(u.id);
+    try {
+      return { summary: await summarize(lines), count: lines.length, total };
+    } catch (e) {
+      if (e instanceof SummaryError) return bad(reply, e.code, e.code === 'summary_timeout' ? 504 : 502);
+      throw e;
+    } finally {
+      summing.delete(u.id);
+    }
   });
 
   /* ---------- mensagens ---------- */

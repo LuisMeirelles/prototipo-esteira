@@ -11,14 +11,14 @@ Node 24 + Fastify 5 + `@fastify/websocket` + SQLite (`node:sqlite`, sem ORM) · 
 ```
 app/server/   API, WebSocket, auth, banco (TypeScript rodado direto pelo Node)
 app/web/      index.html, app.js, md.js, emojis.js, fake.js (terminais decorativos e camuflagem), style.css, bridge.mjs (ponte local, baixada pelos usuários), vendor/ (xterm.js copiado e remendado)
-app/test/     smoke.mjs (integração), bridge.mjs + fake-claude.mjs (ponte, com pty de verdade), browser.mjs (aba Local no Chrome headless, `npm run test:browser`), ui.mjs (login, recuperação de senha e `/usuarios` no Chrome headless, `npm run test:ui`) e run.mjs (sobe servidor descartável e roda os dois)
+app/test/     smoke.mjs (integração), bridge.mjs + fake-claude.mjs (ponte, com pty de verdade), browser.mjs (aba Local no Chrome headless, `npm run test:browser`), ui.mjs (login, recuperação de senha e `/usuarios` no Chrome headless, `npm run test:ui`; não cobre o `/resumir`) e run.mjs (sobe servidor descartável e roda os dois)
 app/build.mjs build de produção (dist/server.mjs, dist/cli.mjs, dist/web/ com hash)
 dev/          compose de desenvolvimento (bind mount, node --watch)
 prod/         compose de produção (build multi-stage, container endurecido, Caddyfile)
-.env          fora do git: HOST_IP, PUBLIC_ORIGIN, INVITE_CODE
+.env          fora do git: HOST_IP, PUBLIC_ORIGIN, INVITE_CODE, GROQ_API_KEY (opcional)
 ```
 
-Mapa do servidor: `index.ts` (hooks globais: headers, CSRF, sessão, WS) · `auth.ts` (cadastro/login) · `api.ts` (rotas `/api/*` e `/media/*`) · `store.ts` (todo o SQL e a montagem de views) · `hub.ts` (WebSocket, presença) · `version.ts` (versão do frontend, enviada no `hello`) · `images.ts` · `password.ts` · `limits.ts` · `config.ts` · `cli.ts` (admin).
+Mapa do servidor: `index.ts` (hooks globais: headers, CSRF, sessão, WS) · `auth.ts` (cadastro/login) · `api.ts` (rotas `/api/*` e `/media/*`) · `store.ts` (todo o SQL e a montagem de views) · `hub.ts` (WebSocket, presença) · `version.ts` (versão do frontend, enviada no `hello`) · `summary.ts` (resumo via Groq) · `images.ts` · `password.ts` · `limits.ts` · `config.ts` · `cli.ts` (admin).
 
 ## Comandos
 
@@ -46,6 +46,10 @@ Docker (sempre com `--env-file ../.env`, dentro de `prod/` ou `dev/`): `docker c
 ## Invariantes de segurança (não quebrar)
 
 Detalhes em `.claude/rules/security.md`. Resumo: toda requisição que altera estado exige `Origin` exato + `X-Requested-With: chat`; o WebSocket valida `Origin` e sessão antes do upgrade; toda rota `/api` e `/media` exige sessão; dono ou admin é checado em todo acesso a recurso; imagens são validadas por magic bytes e re-codificadas para WebP; nada de SVG; rate limit em todo endpoint que escreve.
+
+## Resumo (`/resumir`)
+
+Resume as mensagens desde a linha "novas mensagens" até o fim. Quem resume é o **servidor**: `POST /api/summary` recebe só `{ from: id }`, busca as mensagens no banco (nunca texto vindo do cliente) e chama um modelo no **Groq** (`summary.ts`, `GROQ_API_KEY` no `.env`; sem chave a rota responde 503 `summary_off`). `GROQ_MODEL` (padrão `openai/gpt-oss-120b`, confira o id vigente em `https://api.groq.com/openai/v1/models`) e `GROQ_BASE_URL` são de quem opera. **O texto da conversa sai da rede para o Groq**: o painel avisa antes de enviar e o servidor nunca loga mensagens nem a chave. O resumo é só local para quem pediu (nunca postado no chat), vem rotulado como gerado por IA e é mostrado por `textContent`. Limites: 4 por usuário em 10 min, 60/hora e 300/dia no total (a cota gratuita é uma só), um por vez por usuário, 200 mensagens/40 mil caracteres (resume o trecho mais recente). Detalhes de segurança em `.claude/rules/security.md`. Não depende da ponte local.
 
 ## Painéis "Local" (terminal do Claude Code do usuário)
 
